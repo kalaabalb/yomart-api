@@ -17,6 +17,7 @@ const logSafeError = require("./utils/logSafeError");
 const requestLogger = require("./middleware/requestLogger");
 const notFound = require("./middleware/notFound");
 const errorHandler = require("./middleware/errorHandler");
+const { createCatalogEventHub, createCatalogMutationNotifier } = require("./utils/catalogEvents");
 
 const {
   validateUploadStorageRoots,
@@ -107,6 +108,9 @@ db.on("reconnected", () => {
 });
 
 app.use(requestLogger);
+const catalogEvents = createCatalogEventHub();
+app.use(createCatalogMutationNotifier(catalogEvents));
+app.use("/events", require("./routes/events")(catalogEvents));
 // Serve only allowlisted public catalog folders through a canonical, no-follow
 // file handler. Payment proofs and unknown upload folders are never static.
 app.use("/uploads", createPublicUploadHandler());
