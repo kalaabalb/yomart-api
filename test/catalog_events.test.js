@@ -57,6 +57,36 @@ test("public endpoint sends resync then heartbeat comments and exposes no record
   assert.equal(hub.clientCount, 0);
 });
 
+test("an admin-style catalog mutation reaches the public SSE subscriber through Express", async (t) => {
+  const express = require("express");
+  const http = require("node:http");
+  const hub = createCatalogEventHub();
+  const app = express();
+  app.use(createCatalogMutationNotifier(hub));
+  app.use("/events", require("../routes/events")(hub));
+  app.post("/products", (req, res) => res.status(201).json({
+    success: true,
+    data: { id: "private-product-id", paymentProof: "must-not-be-broadcast" },
+  }));
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+
+  const controller = new AbortController();
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const stream = await fetch(`${origin}/events/catalog`, { signal: controller.signal });
+  const reader = stream.body.getReader();
+  let body = "";
+  while (!body.includes("catalog.resync")) body += new TextDecoder().decode((await reader.read()).value);
+  const mutation = await fetch(`${origin}/products`, { method: "POST" });
+  assert.equal(mutation.status, 201);
+  while (!body.includes("catalog.changed")) body += new TextDecoder().decode((await reader.read()).value);
+  assert.match(body, /event: catalog\.changed/);
+  assert.match(body, /"resources":\["products"\]/);
+  assert.doesNotMatch(body, /private-product-id|paymentProof|must-not-be-broadcast/);
+  controller.abort();
+});
+
 test("SSE client limit fails closed without registering another listener", () => {
   const hub = createCatalogEventHub({ maxClients: 0 });
   const res = { status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; } };
